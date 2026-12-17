@@ -1,5 +1,21 @@
 # fb-bot
 
+## Keytake Marketplace on macOS
+
+The Keytake workflow uses the existing seller inbox reader with the official Python Patchright package. It selects fixed English and Malay templates from `keytake/reply-rules.json`.
+
+Use Python 3.11 or later, Node.js 24, and Google Chrome. From the checkout, install the Python packages with the editable install shown below, then open a dedicated Chrome profile for the first preview.
+
+```bash
+PYTHONPATH=src .venv/bin/python -m keytake --user-data-dir "$PWD/data/chrome" --headful --once
+```
+
+Log in yourself in Chrome when prompted. Opening a conversation in preview can mark it read in Facebook. Preview logs the selected action. In `keytake/reply-rules.json`, add each ordinary sale listing under its numeric Marketplace ID. An entry such as `{"available":true,"inheritDefaultReplies":true}` enables the shared sale templates for that listing. Add `templates` with stage and language keys to override specific replies, and optionally set `locations` for listings with a different pickup area. A title beginning with `(SEWA / Rental)` uses the separate rental templates.
+
+Set `MARKETPLACE_MODEL_PROVIDER=codex` and `CODEX_BIN` if needed to classify ambiguous phrasing through your signed-in CLI. For NVIDIA NIM, set `MARKETPLACE_MODEL_PROVIDER=nim`, `NIM_MODEL`, and `NVIDIA_API_KEY`. The optional `NIM_BASE_URL` selects a different NIM endpoint. With the provider off, the bot can match the configured phrases locally.
+
+After preview, `--live` enables actual Messenger replies and OpenWA alerts. Set `OPENWA_SESSION_ID`, `OPENWA_API_KEY`, and `OPENWA_OPERATOR_PHONE` in the process environment. The OpenWA sender must be allowed to message that number. Set `MARKETPLACE_NODE` to the Node executable if it is missing from the service's PATH. Use `--only-chat-id` to limit the first live test to one conversation. Manual alerts and three-hour MYT reports prefer a message link exposed by Messenger and use the conversation link and time otherwise.
+
  &nbsp;&nbsp;&nbsp;&nbsp;This repo is all the code for a system which automates replying to flaky, annoying prospective buyers on Facebook Marketplace. I got sick of having to reply to 50 "Is this still available?" messages every day, so I decided to automate 80% of the process.
 
  &nbsp;&nbsp;&nbsp;&nbsp;This system uses an LLM with a few subagents to reply to customer questions and negotiate on price before sending me a telegram message once the buyer has proven to be reasonably serious; from then on the bot marks that conversation as done and does not reply anymore, and I can talk meeting details with the buyer.
@@ -181,7 +197,7 @@ Or run `./scripts/setup_venv.sh` to create `.venv` and install editable packages
 
 ```bash
 pip install -e ./src/fb_marketplace -e ./src/fb_store -e ./src/fb_agent -e ./src/fb_telegram -e .
-playwright install chromium
+patchright install chromium
 python scripts/create_browser_profile.py --profile-dir ./.browser-profile
 PYTHONPATH=src python -m main --user-data-dir ./.browser-profile --telegram --headful
 ```

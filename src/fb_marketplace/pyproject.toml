@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Facebook Marketplace inbox extraction"
 requires-python = ">=3.11"
 dependencies = [
-  "playwright>=1.46,<2",
+  "patchright==1.64.4",
 ]
 
 [project.scripts]

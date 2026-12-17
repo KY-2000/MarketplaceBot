@@ -5,7 +5,7 @@ import re
 
 from .client import FacebookMarketplaceClient, ListingCacheLike
 from .helpers import normalize_facebook_url, normalize_listing_url
-from .models import ChatDetail, ChatSummary, ListingDetail, SessionConfig
+from .models import ChatDetail, ChatMessage, ChatSummary, ListingDetail, SessionConfig
 
 logger = logging.getLogger(__name__)
 
@@ -48,9 +48,9 @@ class MarketplaceSession:
         logger.debug("MarketplaceSession.list_chats(limit=%s)", limit)
         return await self._client.list_chats(limit=limit)
 
-    async def get_chat(self, chat_id: str) -> ChatDetail:
+    async def get_chat(self, chat_id: str, *, recent: bool = False) -> ChatDetail:
         logger.debug("MarketplaceSession.get_chat(chat_id=%s)", chat_id)
-        return await self._client.get_chat(chat_id)
+        return await self._client.get_chat(chat_id, recent=recent)
 
     async def get_listing(self, listing_url_or_id: str) -> ListingDetail:
         logger.debug("MarketplaceSession.get_listing(%r)", listing_url_or_id)
@@ -60,6 +60,11 @@ class MarketplaceSession:
     async def send_message(self, chat_id: str, text: str) -> None:
         logger.debug("MarketplaceSession.send_message(chat_id=%s, chars=%d)", chat_id, len(text))
         return await self._client.send_message(chat_id, text)
+
+    async def send_confirmed_reply(
+        self, chat_id: str, listing_id: str, incoming_id: str, text: str,
+    ) -> ChatMessage:
+        return await self._client.send_confirmed_reply(chat_id, listing_id, incoming_id, text)
 
     async def mark_read(self, chat_id: str) -> None:
         """No-op for live Facebook (read state is implicit in the browser)."""

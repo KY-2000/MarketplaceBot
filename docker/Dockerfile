@@ -29,7 +29,7 @@ RUN pip install --no-cache-dir \
     -e ./src/fb_agent \
     -e ./src/fb_telegram \
     -e . \
-    && playwright install chromium
+    && patchright install chromium
 
 # Application source — only this layer rebuilds on typical code changes.
 COPY src ./src

@@ -6,8 +6,9 @@ import re
 from dataclasses import replace
 from datetime import datetime
 from typing import Any, Protocol
+from urllib.parse import parse_qs, urljoin, urlparse
 
-from playwright.async_api import (
+from patchright.async_api import (
     BrowserContext,
     Error as PlaywrightError,
     Locator,
@@ -140,6 +141,24 @@ _LISTING_SCRAPE_JS = r"""
 _CONVERSATION_LINK_SELECTOR = 'a[href*="/messages/t/"], a[href*="thread_id="]'
 _LISTING_LINK_SELECTOR = 'a[href*="/marketplace/item/"]'
 _HEADING_SELECTOR = 'h1, h2, h3, [role="heading"]'
+
+
+def _observed_message_url(thread_url: str, links: list[str], message_id: str | None) -> str | None:
+    if not message_id:
+        return None
+    thread_id = extract_chat_id(thread_url)
+    if not thread_id:
+        return None
+    for href in links:
+        url = urlparse(urljoin(thread_url, href))
+        if url.scheme != "https" or url.hostname != urlparse(thread_url).hostname:
+            continue
+        if extract_chat_id(url.geturl()) != thread_id:
+            continue
+        query = parse_qs(url.query)
+        if message_id in query.get("message_id", []) + query.get("mid", []):
+            return url.geturl()
+    return None
 
 
 class ListingCacheLike(Protocol):
@@ -421,7 +440,7 @@ class FacebookMarketplaceClient:
         logger.info("list_chats: built %d chat summary(ies)", len(result))
         return result
 
-    async def get_chat(self, chat_id: str) -> ChatDetail:
+    async def get_chat(self, chat_id: str, *, recent: bool = False) -> ChatDetail:
         logger.info("get_chat: start (chat_id=%s)", chat_id)
         page = self._require_page()
         if chat_id.startswith("mp_row_"):
@@ -443,30 +462,32 @@ class FacebookMarketplaceClient:
         await self._wait_for_chat(page)
 
         logger.debug("get_chat: scrolling thread to start")
-        await self._scroll_thread_to_start(page)
+        if not recent:
+            await self._scroll_thread_to_start(page)
 
-        buyer_name, listing_name, listing_url = await self._extract_thread_metadata(page)
+        buyer_name, listing_name, listing_url = await self._extract_thread_metadata(page, strict_listing=recent)
         logger.debug(
             "get_chat: metadata buyer=%r listing=%r url=%s",
             buyer_name,
             listing_name,
             listing_url or "(none)",
         )
-        messages = await self._extract_messages(page)
+        messages = await self._extract_messages(page, strict_sender=recent)
         logger.info("get_chat: extracted %d message(s) for chat_id=%s", len(messages), chat_id)
 
         updated_summary = replace(
             summary,
+            chat_url=page.url if extract_chat_id(page.url) else summary.chat_url,
             buyer_name=buyer_name or summary.buyer_name,
             listing_name=listing_name or summary.listing_name,
-            listing_url=listing_url or summary.listing_url,
+            listing_url=listing_url if recent else listing_url or summary.listing_url,
         )
 
         return ChatDetail(
             summary=updated_summary,
             buyer_name=buyer_name or summary.buyer_name,
             listing_name=listing_name or summary.listing_name,
-            listing_url=listing_url or summary.listing_url,
+            listing_url=updated_summary.listing_url,
             messages=messages,
         )
 
@@ -554,6 +575,31 @@ class FacebookMarketplaceClient:
         raise RuntimeError(
             "Could not send the message. The composer still contains text and the sent message was not found in the thread."
         )
+
+    async def send_confirmed_reply(
+        self, chat_id: str, listing_id: str, incoming_id: str, text: str,
+    ) -> ChatMessage:
+        page = self._require_page()
+        if extract_chat_id(page.url) != chat_id:
+            raise RuntimeError("The Marketplace chat changed before sending.")
+        _, _, listing_url = await self._extract_thread_metadata(page, strict_listing=True)
+        if extract_listing_id(listing_url) != listing_id:
+            raise RuntimeError("The Marketplace listing changed before sending.")
+        composer = await self._pick_composer(page)
+        before = await self._extract_messages(page, strict_sender=True)
+        if not before or before[-1].message_id != incoming_id or before[-1].sender != MessageSender.BUYER:
+            raise RuntimeError("The message changed before sending.")
+        previous_ids = {message.message_id for message in before}
+        await composer.fill(text)
+        await composer.press("Enter")
+        for _ in range(8):
+            await page.wait_for_timeout(500)
+            messages = await self._extract_messages(page, strict_sender=True)
+            for message in reversed(messages):
+                if (message.message_id and message.message_id not in previous_ids
+                        and message.sender == MessageSender.SELLER and message.text == _clean_text(text)):
+                    return message
+        raise RuntimeError("Messenger did not confirm the sent reply.")
 
     async def _navigate_to_chat(self, page: Page, chat_id: str) -> None:
         if chat_id.startswith("mp_row_"):
@@ -1075,11 +1121,12 @@ class FacebookMarketplaceClient:
                 "Could not load the chat thread. Confirm the chat ID is valid and the profile has access to it."
             ) from exc
 
-    async def _extract_listing_link(self, page: Page) -> tuple[str | None, str | None]:
+    async def _extract_listing_link(self, page: Page, *, strict: bool = False) -> tuple[str | None, str | None]:
         raw = await page.evaluate(
             r"""
-            () => {
+            (strict) => {
               const links = Array.from(document.querySelectorAll('a[href*="/marketplace/item/"]'))
+                .filter((anchor) => !strict || !anchor.closest('[data-message-id]'))
                 .map((anchor) => {
                   const rect = anchor.getBoundingClientRect();
                   return {
@@ -1091,10 +1138,15 @@ class FacebookMarketplaceClient:
                   };
                 })
                 .filter((link) => link.width > 0 && link.height > 0 && link.x > 200);
+              if (strict) {
+                const ids = new Set(links.map((link) => new URL(link.href).pathname.match(/^\/marketplace\/item\/\d+/)?.[0]).filter(Boolean));
+                if (ids.size !== 1) return null;
+              }
               links.sort((a, b) => a.x - b.x);
               return links[0] || null;
             }
-            """
+            """,
+            strict,
         )
         if not raw:
             return None, None
@@ -1106,7 +1158,9 @@ class FacebookMarketplaceClient:
             title = re.sub(r"View buyer.*$", "", title, flags=re.IGNORECASE).strip()
         return href, title or None
 
-    async def _extract_thread_metadata(self, page: Page) -> tuple[str | None, str | None, str | None]:
+    async def _extract_thread_metadata(
+        self, page: Page, *, strict_listing: bool = False,
+    ) -> tuple[str | None, str | None, str | None]:
         raw = await page.evaluate(
             r"""
             () => {
@@ -1131,7 +1185,7 @@ class FacebookMarketplaceClient:
             else:
                 buyer_name = title or None
 
-        listing_url, listing_from_link = await self._extract_listing_link(page)
+        listing_url, listing_from_link = await self._extract_listing_link(page, strict=strict_listing)
         listing_name = listing_name or listing_from_link
         return buyer_name, listing_name, listing_url
 
@@ -1206,7 +1260,7 @@ class FacebookMarketplaceClient:
             raise RuntimeError("Could not identify the thread scroller in the current chat view.")
         return locator
 
-    async def _extract_messages(self, page: Page) -> list[ChatMessage]:
+    async def _extract_messages(self, page: Page, *, strict_sender: bool = False) -> list[ChatMessage]:
         raw_messages = await page.evaluate(
             r"""
             () => {
@@ -1237,6 +1291,7 @@ class FacebookMarketplaceClient:
                   ariaLabel,
                   messageId,
                   timestampLabel: timeNode?.getAttribute('datetime') || timeNode?.textContent?.trim() || null,
+                  links: Array.from(node.querySelectorAll('a[href]'), (link) => link.getAttribute('href')),
                   y: rect.y,
                 });
               }
@@ -1271,7 +1326,9 @@ class FacebookMarketplaceClient:
             else:
                 timestamp_label, parsed_time = _parse_message_timestamp(timestamp_label)
 
-            sender = parsed_aria["sender"] if parsed_aria else MessageSender.BUYER
+            sender = parsed_aria["sender"] if parsed_aria else (
+                MessageSender.UNKNOWN if strict_sender else MessageSender.BUYER
+            )
             if message_id:
                 seen_message_ids.add(message_id)
 
@@ -1283,6 +1340,7 @@ class FacebookMarketplaceClient:
                     timestamp_label=timestamp_label,
                     sent_at=parsed_time,
                     age_seconds=age_seconds(parsed_time),
+                    message_url=_observed_message_url(page.url, item.get("links", []), message_id),
                 )
             )
 

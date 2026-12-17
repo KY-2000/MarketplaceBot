@@ -73,6 +73,7 @@ class ChatMessage:
     timestamp_label: str | None = None
     sent_at: datetime | None = None
     age_seconds: int | None = None
+    message_url: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {

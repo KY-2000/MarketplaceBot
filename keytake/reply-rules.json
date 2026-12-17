@@ -1,0 +1,53 @@
+{
+  "matching": {
+    "mode": "conversation_intent",
+    "onUnclear": "manual"
+  },
+  "availability": [
+    {
+      "language": "ms",
+      "message": "Hai, adakah ini tersedia?",
+      "reply": "hai masih ade ya, mne lokasi kamu? Sy di Kepong"
+    },
+    {
+      "language": "en",
+      "message": "Hi, is this available?",
+      "reply": "Hi still available, whr do you locate? Me at Kepong."
+    }
+  ],
+  "klAreaFollowUp": {
+    "after": ["availability"],
+    "match": "whole_message",
+    "message": "KL",
+    "ignoreCase": true,
+    "trimWhitespace": true,
+    "condition": "买家正在回答刚才问的所在地点，整条消息只有 KL。",
+    "repliesByPreviousLanguage": {
+      "en": "Can know which area of KL?",
+      "ms": "mne area kl ya?"
+    }
+  },
+  "locationFollowUp": {
+    "after": ["availability", "klAreaFollowUp"],
+    "ignoreCase": true,
+    "locations": ["Kepong", "Batu Caves", "Gombak", "Selayang"],
+    "condition": "买家正在回答刚才问的所在地点，并明确表示自己在四个地点之一。接受大小写、口语、缩写和轻微拼写差异。若买家只是在问配送、否认自己在该地点、已提出见面时间，或还有其他未回答的问题，则交给人工。",
+    "repliesByPreviousLanguage": {
+      "en": "Can meet up today? What time you available?",
+      "ms": "Blh jmpa hari ni? Apa masa kamu ok?"
+    }
+  },
+  "rental": {
+    "titlePrefix": "(SEWA / Rental)",
+    "periodReplies": {
+      "ms": "Bila kamu mahu sewa",
+      "en": "What is your rental period?"
+    },
+    "oneDayMessages": {"sehari": "ms", "one day": "en"},
+    "dateReplies": {
+      "ms": "blh bg tarikh?",
+      "en": "please provide rental date, thanks"
+    }
+  },
+  "listings": {}
+}
