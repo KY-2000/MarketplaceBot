@@ -18,11 +18,19 @@ from typing import Callable
 from urllib.parse import urlparse
 
 from fb_marketplace import ChatDetail, ChatMessage, MarketplaceSession, MessageSender, SessionConfig
+from fb_marketplace.env import load_env_file
 from fb_marketplace.helpers import extract_chat_id, extract_listing_id
 
 logger = logging.getLogger(__name__)
 ASSETS = Path(__file__).resolve().parents[1] / "keytake"
 Classifier = Callable[[str, list[dict], list[str]], dict]
+
+
+def load_local_settings(path: Path) -> None:
+    values = load_env_file(str(path))
+    for name in ("OPENWA_SESSION_ID", "OPENWA_API_KEY", "OPENWA_OPERATOR_PHONE"):
+        if name in values:
+            os.environ.setdefault(name, values[name])
 
 
 def normalize(text: str) -> str:
@@ -295,6 +303,7 @@ async def send_notification(kind, event=None):
 
 
 async def run(args):
+    load_local_settings(ASSETS.parent / ".env")
     if args.live and not (
         os.environ.get("OPENWA_SESSION_ID") and os.environ.get("OPENWA_API_KEY")
         and re.fullmatch(r"\+?[1-9]\d{5,14}", os.environ.get("OPENWA_OPERATOR_PHONE", ""))

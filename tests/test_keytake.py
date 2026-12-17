@@ -1,8 +1,11 @@
+import os
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from fb_marketplace import ChatDetail, ChatMessage, ChatSummary, MessageSender
-from keytake import KeytakeBot, ReplyRules
+from keytake import KeytakeBot, ReplyRules, load_local_settings
 
 
 class FakeSession:
@@ -40,6 +43,18 @@ class KeytakeTests(unittest.IsolatedAsyncioTestCase):
 
     async def notify(self, kind, event=None):
         self.events.append((kind, event))
+
+    def test_local_env_loads_phone_and_preserves_process_overrides(self):
+        with TemporaryDirectory() as folder, patch.dict(os.environ, {"OPENWA_SESSION_ID": "service"}, clear=True):
+            path = Path(folder) / ".env"
+            path.write_text(
+                "OPENWA_OPERATOR_PHONE=+12025550123\nOPENWA_SESSION_ID=file\nUNRELATED=ignored\n",
+                encoding="utf-8",
+            )
+            load_local_settings(path)
+            self.assertEqual(os.environ["OPENWA_OPERATOR_PHONE"], "+12025550123")
+            self.assertEqual(os.environ["OPENWA_SESSION_ID"], "service")
+            self.assertNotIn("UNRELATED", os.environ)
 
     def test_one_question_can_select_different_listing_replies(self):
         messages = [ChatMessage(MessageSender.BUYER, "Hi, is this available?", "in-1")]
